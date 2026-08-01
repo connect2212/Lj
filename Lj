@@ -1,0 +1,312 @@
+local G = game
+local Players = G:GetService("Players")
+local RunService = G:GetService("RunService")
+local UserInputService = G:GetService("UserInputService")
+local Camera = G.Workspace.CurrentCamera
+local Player = Players.LocalPlayer
+
+-- โหลด UI
+local ok, RF = pcall(function()
+    return loadstring(G:HttpGet('https://sirius.menu/rayfield'))()
+end)
+
+if not ok then 
+    warn("โหลด UI ไม่สำเร็จ! โปรดเช็คเน็ต") 
+    return 
+end
+
+local W = RF:CreateWindow({
+    Name = "สคริปต์ครบวงจร [อัปเกรด V3]",
+    LoadingTitle = "กำลังโหลดระบบอัปเกรด...",
+    ConfigurationSaving = {Enabled = false},
+    KeySystem = false
+})
+
+local T = W:CreateTab("เมนูหลัก", 4483362458)
+
+----------------------------------------------------------------------
+-- [1. ระบบป้องกันตัว (Anti-Fling) - [UPGRADED]]
+----------------------------------------------------------------------
+T:CreateSection("🛡️ ระบบป้องกันตัว (กันกระเด็นขั้นสุด)")
+
+local antiFlingEnabled = false
+local antiFlingConnection
+
+T:CreateToggle({
+    Name = "เปิด/ปิด กันโปรหมุนชน (Anti-Fling & Stabilizer)",
+    CurrentValue = false,
+    Flag = "AntiFlingToggle",
+    Callback = function(Value)
+        antiFlingEnabled = Value
+        if antiFlingEnabled then
+            antiFlingConnection = RunService.Stepped:Connect(function()
+                for _, otherPlayer in pairs(Players:GetPlayers()) do
+                    if otherPlayer ~= Player and otherPlayer.Character then
+                        for _, part in pairs(otherPlayer.Character:GetDescendants()) do
+                            if part:IsA("BasePart") then
+                                part.CanCollide = false
+                            end
+                        end
+                    end
+                end
+                
+                local char = Player.Character
+                if char and char:FindFirstChild("HumanoidRootPart") then
+                    local hrp = char.HumanoidRootPart
+                    if hrp.Velocity.Magnitude > 50 and not char.Humanoid.PlatformStand then
+                        hrp.Velocity = Vector3.zero
+                        hrp.RotVelocity = Vector3.zero
+                    end
+                end
+            end)
+        else
+            if antiFlingConnection then
+                antiFlingConnection:Disconnect()
+                antiFlingConnection = nil
+            end
+        end
+    end,
+})
+
+----------------------------------------------------------------------
+-- [2. ระบบการบิน (Fly) แบบ CFrame Engine - [UPGRADED V2]]
+----------------------------------------------------------------------
+T:CreateSection("✈️ ระบบการบิน (CFrame Smooth Fly)")
+
+local isFlying = false
+local flySpeed = 50
+local flyLoop
+
+T:CreateToggle({
+    Name = "เปิด/ปิด บิน (เร็วทุกทิศทาง)",
+    CurrentValue = false,
+    Flag = "FlyToggle",
+    Callback = function(Value)
+        isFlying = Value
+        local char = Player.Character
+        if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+        
+        local hrp = char.HumanoidRootPart
+        local hum = char:FindFirstChildOfClass("Humanoid")
+
+        if isFlying then
+            if hum then hum.PlatformStand = true end
+            
+            local antiGravity = Instance.new("BodyVelocity")
+            antiGravity.Name = "AntiGravityFly"
+            antiGravity.Velocity = Vector3.zero
+            antiGravity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+            antiGravity.Parent = hrp
+
+            flyLoop = RunService.Heartbeat:Connect(function(deltaTime)
+                if not isFlying or not char or not hrp then return end
+                
+                -- ล็อคหน้าหันตามกล้อง
+                hrp.CFrame = CFrame.new(hrp.Position, hrp.Position + Camera.CFrame.LookVector)
+                
+                local finalMove = Vector3.zero
+                
+                -- คำนวณทิศทางการเดิน (WASD)
+                if hum and hum.MoveDirection.Magnitude > 0 then
+                    local moveDir = hum.MoveDirection
+                    local localMove = Camera.CFrame:VectorToObjectSpace(moveDir)
+                    finalMove = (Camera.CFrame.RightVector * localMove.X) + (Camera.CFrame.LookVector * -localMove.Z)
+                end
+                
+                -- คำนวณทิศทางแนวดิ่ง (Space = ขึ้น, Ctrl/Shift = ลง)
+                local verticalMove = 0
+                if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+                    verticalMove = 1
+                end
+                if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then
+                    verticalMove = -1
+                end
+                
+                -- รวมการเคลื่อนที่ทั้งหมด
+                local totalMove = finalMove + Vector3.new(0, verticalMove, 0)
+                
+                if totalMove.Magnitude > 0 then
+                    -- ขยับด้วยความเร็วที่สม่ำเสมอ
+                    hrp.CFrame = hrp.CFrame + (totalMove.Unit * (flySpeed * deltaTime))
+                end
+            end)
+        else
+            if flyLoop then flyLoop:Disconnect(); flyLoop = nil end
+            if hum then hum.PlatformStand = false end
+            
+            if hrp:FindFirstChild("AntiGravityFly") then
+                hrp.AntiGravityFly:Destroy()
+            end
+            hrp.Velocity = Vector3.zero
+        end
+    end,
+})
+
+T:CreateInput({
+    Name = "ตั้งค่าความเร็วในการบิน (พิมพ์ตัวเลข)",
+    PlaceholderText = "ใส่ตัวเลข (ค่าเริ่มต้น 50)",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(Text)
+        local number = tonumber(Text)
+        if number then
+            flySpeed = number
+        end
+    end,
+})
+
+----------------------------------------------------------------------
+-- [3. ระบบเคลื่อนที่ (Speed)]
+----------------------------------------------------------------------
+T:CreateSection("⚡ ระบบความเร็ว")
+
+local isSpeedEnabled = false
+local walkSpeedValue = 50
+local speedLoop
+
+T:CreateToggle({
+    Name = "เปิด/ปิด วิ่งเร็ว (Speed)",
+    CurrentValue = false,
+    Flag = "SpeedToggle",
+    Callback = function(Value)
+        isSpeedEnabled = Value
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if isSpeedEnabled then
+            speedLoop = RunService.RenderStepped:Connect(function()
+                local c = Player.Character
+                local h = c and c:FindFirstChildOfClass("Humanoid")
+                if h and h.WalkSpeed ~= walkSpeedValue then
+                    h.WalkSpeed = walkSpeedValue
+                end
+            end)
+        else
+            if speedLoop then speedLoop:Disconnect(); speedLoop = nil end
+            if hum then hum.WalkSpeed = 16 end
+        end
+    end,
+})
+
+T:CreateInput({
+    Name = "ตั้งค่าความเร็วในการวิ่ง (พิมพ์ตัวเลข)",
+    PlaceholderText = "ใส่ตัวเลข (ค่าเริ่มต้น 50)",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(Text)
+        local number = tonumber(Text)
+        if number then
+            walkSpeedValue = number
+        end
+    end,
+})
+
+----------------------------------------------------------------------
+-- [4. ระบบมองทะลุขั้นสุด (Ultimate ESP) - คงเดิม]
+----------------------------------------------------------------------
+T:CreateSection("👁️ ระบบมองทะลุขั้นสุด (ESP)")
+
+local ESP = {
+    Enabled = false, Boxes = false, Names = false, 
+    Distances = false, Tracers = false, Chams = false, 
+    Color = Color3.fromRGB(255, 50, 50)
+}
+local espCache = {}
+
+local function createESP(targetPlayer)
+    if targetPlayer == Player then return end
+    local drawings = {
+        box = Drawing.new("Square"),
+        name = Drawing.new("Text"),
+        distance = Drawing.new("Text"),
+        tracer = Drawing.new("Line"),
+        chams = Instance.new("Highlight")
+    }
+    
+    drawings.box.Thickness = 1.5
+    drawings.box.Filled = false
+    drawings.name.Size = 16
+    drawings.name.Center = true
+    drawings.name.Outline = true
+    drawings.distance.Size = 14
+    drawings.distance.Center = true
+    drawings.distance.Outline = true
+    drawings.tracer.Thickness = 1.5
+    drawings.chams.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    drawings.chams.FillTransparency = 0.5
+    drawings.chams.OutlineTransparency = 0
+    
+    espCache[targetPlayer] = drawings
+end
+
+local function removeESP(targetPlayer)
+    if espCache[targetPlayer] then
+        for k, v in pairs(espCache[targetPlayer]) do
+            if k == "chams" then v:Destroy() else v:Remove() end
+        end
+        espCache[targetPlayer] = nil
+    end
+end
+
+for _, p in pairs(Players:GetPlayers()) do createESP(p) end
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(removeESP)
+
+RunService.RenderStepped:Connect(function()
+    for p, draw in pairs(espCache) do
+        if ESP.Enabled and p.Character and p.Character:FindFirstChild("HumanoidRootPart") and p.Character:FindFirstChild("Humanoid") and p.Character.Humanoid.Health > 0 then
+            local hrp = p.Character.HumanoidRootPart
+            local head = p.Character:FindFirstChild("Head")
+            local pos, onScreen = Camera:WorldToViewportPoint(hrp.Position)
+            
+            if onScreen then
+                local dist = math.floor((Camera.CFrame.Position - hrp.Position).Magnitude)
+                local headPos = head and Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0)) or pos
+                local legPos = Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3, 0))
+                
+                draw.box.Color = ESP.Color
+                draw.name.Color = ESP.Color
+                draw.distance.Color = ESP.Color
+                draw.tracer.Color = ESP.Color
+                draw.chams.FillColor = ESP.Color
+
+                if ESP.Boxes then
+                    local height = legPos.Y - headPos.Y
+                    local width = height / 2
+                    draw.box.Size = Vector2.new(width, height)
+                    draw.box.Position = Vector2.new(headPos.X - width/2, headPos.Y)
+                    draw.box.Visible = true
+                else draw.box.Visible = false end
+                
+                if ESP.Names then
+                    draw.name.Text = p.Name
+                    draw.name.Position = Vector2.new(headPos.X, headPos.Y - 20)
+                    draw.name.Visible = true
+                else draw.name.Visible = false end
+                
+                if ESP.Distances then
+                    draw.distance.Text = "[" .. tostring(dist) .. "m]"
+                    draw.distance.Position = Vector2.new(legPos.X, legPos.Y + 5)
+                    draw.distance.Visible = true
+                else draw.distance.Visible = false end
+                
+                if ESP.Tracers then
+                    draw.tracer.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+                    draw.tracer.To = Vector2.new(legPos.X, legPos.Y)
+                    draw.tracer.Visible = true
+                else draw.tracer.Visible = false end
+                
+                if ESP.Chams then draw.chams.Parent = p.Character else draw.chams.Parent = nil end
+            else
+                draw.box.Visible = false; draw.name.Visible = false; draw.distance.Visible = false; draw.tracer.Visible = false; draw.chams.Parent = nil
+            end
+        else
+            draw.box.Visible = false; draw.name.Visible = false; draw.distance.Visible = false; draw.tracer.Visible = false; draw.chams.Parent = nil
+        end
+    end
+end)
+
+T:CreateToggle({ Name = "เปิดใช้งาน ESP หลัก", CurrentValue = false, Flag = "EspMain", Callback = function(v) ESP.Enabled = v end })
+T:CreateToggle({ Name = "แสดงกล่อง (Boxes)", CurrentValue = false, Flag = "EspBox", Callback = function(v) ESP.Boxes = v end })
+T:CreateToggle({ Name = "แสดงชื่อ (Names)", CurrentValue = false, Flag = "EspName", Callback = function(v) ESP.Names = v end })
+T:CreateToggle({ Name = "แสดงระยะทาง (Distance)", CurrentValue = false, Flag = "EspDist", Callback = function(v) ESP.Distances = v end })
+T:CreateToggle({ Name = "แสดงเส้นชี้เป้า (Tracers)", CurrentValue = false, Flag = "EspTracer", Callback = function(v) ESP.Tracers = v end })
+T:CreateToggle({ Name = "ตัวเรืองแสงทะลุกำแพง (Chams)", CurrentValue = false, Flag = "EspChams", Callback = function(v) ESP.Chams = v end })
+T:CreateColorPicker({ Name = "สี ESP", Color = Color3.fromRGB(255, 50, 50), Flag = "EspColor", Callback = function(v) ESP.Color = v end })
